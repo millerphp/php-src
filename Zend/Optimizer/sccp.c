@@ -987,10 +987,12 @@ static void sccp_visit_instr(scdf_ctx *scdf, zend_op *opline, zend_ssa_op *ssa_o
 				zend_ssa_var_info *var_info = &ctx->scdf.ssa->var_info[ssa_op->op1_use];
 
 				/* Don't try to propagate assignments to (potentially) typed properties. We would
-				 * need to deal with errors and type conversions first. */
+				 * need to deal with errors and type conversions first.
+				 * Hooked properties may execute user code and are not modeled by partial objects. */
 				// TODO: Distinguish dynamic and declared property assignments here?
 				if (!var_info->ce || (var_info->ce->ce_flags & ZEND_ACC_HAS_TYPE_HINTS) ||
-						!(var_info->ce->ce_flags & ZEND_ACC_ALLOW_DYNAMIC_PROPERTIES)) {
+						!(var_info->ce->ce_flags & ZEND_ACC_ALLOW_DYNAMIC_PROPERTIES) ||
+						var_info->ce->num_hooked_props > 0) {
 					SET_RESULT_BOT(result);
 					SET_RESULT_BOT(op1);
 					return;
