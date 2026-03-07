@@ -1,5 +1,7 @@
 --TEST--
 SCCP 042: Unsound SCCP for partial objects with hooks (GH-21231)
+--EXTENSIONS--
+opcache
 --INI--
 opcache.enable=1
 opcache.enable_cli=1

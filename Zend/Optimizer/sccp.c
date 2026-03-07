@@ -206,6 +206,20 @@ static zval *get_op2_value(sccp_ctx *ctx, const zend_op *opline, const zend_ssa_
 	}
 }
 
+static bool has_assign_obj_ref(sccp_ctx *ctx)
+{
+	zend_op *op = ctx->scdf.op_array->opcodes;
+	zend_op *end = op + ctx->scdf.op_array->last;
+	while (op < end) {
+		if (op->opcode == ZEND_ASSIGN_OBJ_REF) {
+			return true;
+		}
+		op++;
+	}
+
+	return false;
+}
+
 static bool can_replace_op1(
 		const zend_op_array *op_array, const zend_op *opline, const zend_ssa_op *ssa_op) {
 	switch (opline->opcode) {
@@ -992,7 +1006,8 @@ static void sccp_visit_instr(scdf_ctx *scdf, zend_op *opline, zend_ssa_op *ssa_o
 				// TODO: Distinguish dynamic and declared property assignments here?
 				if (!var_info->ce || (var_info->ce->ce_flags & ZEND_ACC_HAS_TYPE_HINTS) ||
 						!(var_info->ce->ce_flags & ZEND_ACC_ALLOW_DYNAMIC_PROPERTIES) ||
-						var_info->ce->num_hooked_props > 0) {
+						var_info->ce->num_hooked_props > 0 ||
+						has_assign_obj_ref(ctx)) {
 					SET_RESULT_BOT(result);
 					SET_RESULT_BOT(op1);
 					return;
@@ -1217,8 +1232,33 @@ static void sccp_visit_instr(scdf_ctx *scdf, zend_op *opline, zend_ssa_op *ssa_o
 				SET_RESULT_BOT(result);
 			}
 			return;
-		case ZEND_ASSIGN_STATIC_PROP_REF:
 		case ZEND_ASSIGN_OBJ_REF:
+			/* Handled here because we also need to BOT the OP_DATA operand, while the generic
+			 * code below will not do so. */
+			for (int i = ctx->scdf.op_array->last_var; i < ctx->scdf.ssa->vars_count; i++) {
+				set_value(scdf, ctx, i, &ctx->bot);
+			}
+			if (opline->op1_type == IS_CV) {
+				/* ASSIGN_OBJ_REF mutates object state through a reference and may not produce
+				 * an op1_def. Invalidate all SSA versions of this CV to avoid propagating stale
+				 * partial-object properties. */
+				uint32_t cv_num = EX_VAR_TO_NUM(opline->op1.var);
+				for (int i = 0; i < ctx->scdf.ssa->vars_count; i++) {
+					if (ctx->scdf.ssa->vars[i].var == cv_num) {
+						set_value(scdf, ctx, i, &ctx->bot);
+					}
+				}
+			} else if (ssa_op->op1_use >= 0) {
+				set_value(scdf, ctx, ssa_op->op1_use, &ctx->bot);
+			}
+			SET_RESULT_BOT(result);
+			SET_RESULT_BOT(op1);
+			SET_RESULT_BOT(op2);
+			opline++;
+			ssa_op++;
+			SET_RESULT_BOT(op1);
+			break;
+		case ZEND_ASSIGN_STATIC_PROP_REF:
 			/* Handled here because we also need to BOT the OP_DATA operand, while the generic
 			 * code below will not do so. */
 			SET_RESULT_BOT(result);
